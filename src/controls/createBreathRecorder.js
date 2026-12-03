@@ -1,3 +1,4 @@
+import { openMicrophone } from './microphoneInput.js'
 import { createBreathSession } from './breathSession.js'
 import { createCupProfile } from '../objects/createProfileCup.js'
 
@@ -30,7 +31,7 @@ export function createBreathRecorder({ canvas, container, params, getCup, create
   if (saveToLibrary) panel.append(saveLibrary)
   container.append(panel)
   let state = 'idle', message = '대기 · 기본 컵에 기록됩니다'
-  let session = null, stream = null, context = null, source = null, analyser = null, data = null
+  let session = null, stream = null, microphone = null, analyser = null, data = null
   let mediaRecorder = null, audioBlob = null, timer = null, token = 0, disposed = false
   let lastRight = -Infinity, rms = 0, lastRms = 0, lastTime = 0, recordedProfile = null
   let takeCup = null, readyAt = 0
@@ -50,13 +51,8 @@ export function createBreathRecorder({ canvas, container, params, getCup, create
     timer = null
     if (mediaRecorder?.state === 'recording') mediaRecorder.stop()
     mediaRecorder = null
-    source?.disconnect(); analyser?.disconnect()
-    source = null; analyser = null; data = null
-    stream?.getTracks().forEach((track) => track.stop())
-    stream = null
-    const oldContext = context
-    context = null
-    oldContext?.close().catch(() => {})
+    microphone?.close()
+    microphone = null; analyser = null; data = null; stream = null
   }
   function finish(reason = '중도 종료') {
     token++
@@ -88,20 +84,13 @@ export function createBreathRecorder({ canvas, container, params, getCup, create
     recordedProfile = null; saveLibrary.disabled = true
     const request = ++token
     state = 'requesting'; message = '마이크 권한을 허용해 주세요'; render()
-    // Resume from the initiating user gesture, before the permission prompt resolves.
-    const audio = new AudioContext()
-    context = audio
-    const resumed = audio.resume().catch((error) => { throw error })
     try {
-      await resumed
-      if (request !== token || disposed) return
-      const input = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
-      if (request !== token || disposed) { input.getTracks().forEach((track) => track.stop()); return }
+      microphone = openMicrophone()
+      const capture = await microphone.ready
+      if (!capture || request !== token || disposed) return
+      const { stream: input } = capture
       stream = input
-      analyser = audio.createAnalyser()
-      analyser.fftSize = 2048
-      source = audio.createMediaStreamSource(input)
-      source.connect(analyser) // No speaker output / feedback loop.
+      analyser = capture.analyser
       data = new Float32Array(analyser.fftSize)
       session = createBreathSession(params)
       takeCup.setRecording(session)

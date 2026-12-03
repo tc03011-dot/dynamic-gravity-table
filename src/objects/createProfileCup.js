@@ -55,11 +55,13 @@ export function writeRevolvedPositions(profile, axis, sweepRadians, segments, po
   return positions
 }
 
-export function createProfileCup(table, params, { variant = 'smooth', storedProfile = null, color = null } = {}) {
+export function createProfileCup(table, params, { variant = 'smooth', storedProfile = null, color = null, floatingParent = null, deformPositions = null } = {}) {
   const root = new Group()
   root.name = `gravity-profile-${variant}-cup`
   root.position.set(variant === 'wavy' ? 0.105 : -0.105, TABLE_THICKNESS / 2, -0.19)
-  table.plate.add(root)
+  const parent = floatingParent ?? table.plate
+  if (floatingParent) root.position.set(0, 0, 0)
+  parent.add(root)
   let previousThickness = params.cupThickness ?? 3
   let profile = storedProfile ? storedProfile.map((p) => new Vector3(...p)) : createCupProfile({ variant, thickness: previousThickness / 1000 })
   const segments = 80, count = profile.length
@@ -109,11 +111,12 @@ export function createProfileCup(table, params, { variant = 'smooth', storedProf
       profileLine.geometry.computeBoundingSphere()
     }
     if (gravity.vector.lengthSq() > 1e-10) worldAxis.copy(gravity.direction).negate()
-    localAxis.copy(worldAxis).applyQuaternion(table.plate.quaternion.clone().invert()).normalize()
+    localAxis.copy(worldAxis).applyQuaternion(parent.quaternion.clone().invert()).normalize()
     axisArrow.setDirection(localAxis)
     const sweep = MathUtils.degToRad(params.cupSweep)
     if (thicknessChanged || recordingChanged || previousAxis.distanceToSquared(localAxis) > 1e-12 || previousSweep !== sweep) {
       writeRevolvedPositions(profile, localAxis, sweep, segments, positions)
+      deformPositions?.(positions, localAxis)
       geometry.attributes.position.needsUpdate = true
       geometry.computeVertexNormals()
       // Each ring duplicates the endpoint on the axis; a full sweep also duplicates
@@ -134,7 +137,7 @@ export function createProfileCup(table, params, { variant = 'smooth', storedProf
       // its profile and axis) only as far up as its lowest vertex requires.
       geometry.computeBoundingBox()
       lift = -geometry.boundingBox.min.y
-      root.position.y = TABLE_THICKNESS / 2 + lift
+      if (!floatingParent) root.position.y = TABLE_THICKNESS / 2 + lift
       previousAxis.copy(localAxis)
       previousSweep = sweep
     }
