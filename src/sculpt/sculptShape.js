@@ -85,6 +85,14 @@ export function createDents() {
   return { impact, sample, clear: () => values.fill(0) }
 }
 
+export function scaleShake(motion) {
+  const strength = Math.min(motion.length(), 22)
+  const gate = MathUtils.smoothstep(strength, 0.15, 0.45)
+  // Boost small inputs, tapering the added acceleration toward the old maximum.
+  const boost = 1.05 * (1 - Math.exp(-strength / 1.4)) * (1 - strength / 22)
+  return motion.setLength(-gate * (0.19 * strength + boost))
+}
+
 export function stepScreenMotion(position, velocity, bounds, halfWidth, halfHeight, dt, onImpact) {
   for (const [axis, low, high, extent] of [
     ['x', bounds.min.x, bounds.max.x, halfWidth],

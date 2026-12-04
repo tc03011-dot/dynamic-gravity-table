@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
-import { createDents, createVoiceInput, extendProfile, stepScreenMotion } from '../src/sculpt/sculptShape.js'
+import { createDents, createVoiceInput, extendProfile, scaleShake, stepScreenMotion } from '../src/sculpt/sculptShape.js'
 
 let frequency = 0
 const analyser = {
@@ -42,6 +42,17 @@ for (let i = 0; i < 100; i++) dents.impact(0.5, 0, 0.8)
 assert(Math.abs(dents.sample(0.5, 0) - 0.43) < 1e-6)
 dents.clear()
 assert.equal(dents.sample(0.5, 0), 0)
+
+assert.equal(scaleShake(new Vector3(0.10, 0, 0)).length(), 0, 'small sensor noise stays below the gate')
+assert(scaleShake(new Vector3(0.30, 0, 0)).x < -0.10, 'a weak shake moves in the opposite direction')
+assert(scaleShake(new Vector3(0.60, 0, 0)).length() > 0.35, 'gentle inputs get amplified')
+assert.equal(scaleShake(new Vector3(30, 0, 0)).length(), 22 * 0.19, 'maximum acceleration stays the same')
+let previousShake = 0
+for (let i = 0; i <= 220; i++) {
+  const response = scaleShake(new Vector3(i / 10, 0, 0)).length()
+  assert(response >= previousShake, 'stronger shakes still move the cup faster')
+  previousShake = response
+}
 
 for (const dimension of ['x', 'y']) {
   for (const side of [-1, 1]) {

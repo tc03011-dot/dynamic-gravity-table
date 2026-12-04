@@ -5,7 +5,7 @@ import {
 import { orientationQuaternion, tiltInput } from '../controls/mobileGravity.js'
 import { openMicrophone } from '../controls/microphoneInput.js'
 import { createProfileCup } from '../objects/createProfileCup.js'
-import { createDents, createVoiceInput, extendProfile, stepScreenMotion } from './sculptShape.js'
+import { createDents, createVoiceInput, extendProfile, scaleShake, stepScreenMotion } from './sculptShape.js'
 
 const CUP_HEIGHT = 0.15
 const VIEW_TILT = 0.20
@@ -228,8 +228,7 @@ export function mountSculptMode(app) {
     }
     const angle = screen.orientation?.angle ?? window.orientation ?? 0
     motion.applyAxisAngle(SCREEN_NORMAL, -MathUtils.degToRad(angle))
-    if (motion.length() < 0.50) motion.set(0, 0, 0)
-    motion.clampLength(0, 22).multiplyScalar(-0.19)
+    scaleShake(motion)
     lastMotion = performance.now()
   }
   function onDown(event) {
