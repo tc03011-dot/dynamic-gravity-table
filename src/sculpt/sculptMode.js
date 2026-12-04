@@ -33,11 +33,11 @@ export function mountSculptMode(app) {
   header.append(title, back)
   const panel = document.createElement('section')
   panel.className = 'sculpt-panel'
-  panel.innerHTML = '<p role="status"></p><div><button type="button">시작 · 센서 허용</button><button type="button" disabled>초기화</button></div>'
+  panel.innerHTML = '<p role="status"></p><div><button type="button">시작 · 센서 허용</button><button type="button" disabled>불기 시작</button><button type="button" disabled>초기화</button></div>'
   const status = panel.querySelector('p')
-  const [start, resetButton] = panel.querySelectorAll('button')
+  const [start, blowButton, resetButton] = panel.querySelectorAll('button')
   app.append(header, panel)
-  status.textContent = '시작을 눌러 기울기, 흔들기, 마이크를 사용하세요.'
+  status.textContent = '시작을 눌러 기울기와 흔들기를 사용하세요.'
 
   const scene = new Scene()
   scene.background = new Color(0x24262b)
@@ -148,11 +148,13 @@ export function mountSculptMode(app) {
   let frame, previousTime = 0
   function announce() {
     const hint = {
-      idle: '시작을 눌러 기울기, 흔들기, 마이크를 사용하세요.',
+      idle: '시작을 눌러 기울기와 흔들기를 사용하세요.',
       ready: '화면을 누른 채 기울이세요. 센서 없이도 드래그할 수 있어요.',
       shaping: '축을 조절하는 중 · 손을 떼면 형태가 확정됩니다.',
-      fixed: `형태 확정 · 드래그로 회전${readBlow ? ' · 숨을 불어 팽창' : ''}. 부딪힐 벽 쪽으로 휴대폰을 짧게 움직여 보세요.`,
+      fixed: `형태 확정 · 드래그로 회전${readBlow ? ' · 마이크에 숨을 불어보세요' : ''}. 부딪힐 벽 쪽으로 휴대폰을 짧게 움직여 보세요.`,
     }[state]
+    blowButton.disabled = state !== 'fixed'
+    blowButton.textContent = readBlow ? '불기 멈추기' : microphone ? '마이크 연결 취소' : '불기 시작'
     const message = [hint, micMessage].filter(Boolean).join(' ')
     if (status.textContent !== message) status.textContent = message
   }
@@ -166,6 +168,7 @@ export function mountSculptMode(app) {
     if (microphone) return
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioContext) {
       micMessage = '마이크는 지원 브라우저의 HTTPS 연결에서 사용할 수 있어요.'
+      announce()
       return
     }
     let capture
@@ -182,7 +185,7 @@ export function mountSculptMode(app) {
         track.addEventListener('ended', () => {
           if (microphone !== capture) return
           closeMicrophone()
-          micMessage = '마이크가 끊겼어요. 시작 버튼으로 다시 연결할 수 있어요.'
+          micMessage = '마이크가 끊겼어요. 불기 시작을 눌러 다시 연결하세요.'
           announce()
         })
       }
@@ -193,6 +196,16 @@ export function mountSculptMode(app) {
     }
     announce()
   }
+  function toggleBlowing() {
+    if (state !== 'fixed') return
+    if (microphone) {
+      closeMicrophone()
+      micMessage = ''
+      announce()
+    } else {
+      void startMicrophone()
+    }
+  }
   async function begin() {
     if (starting) return
     starting = true
@@ -202,7 +215,6 @@ export function mountSculptMode(app) {
       requestSensor(window.DeviceOrientationEvent),
       requestSensor(window.DeviceMotionEvent),
     ])
-    void startMicrophone()
     const [tilt, motionSensor] = await permissions
     if (disposed) return
     orientationAllowed = tilt
@@ -294,6 +306,8 @@ export function mountSculptMode(app) {
     dirty = true
   }
   function reset() {
+    closeMicrophone()
+    micMessage = ''
     const captured = pointer
     pointer = null
     if (captured !== null && canvas.hasPointerCapture(captured)) canvas.releasePointerCapture(captured)
@@ -347,7 +361,7 @@ export function mountSculptMode(app) {
     velocity.set(0, 0, 0)
     if (microphone) {
       closeMicrophone()
-      micMessage = '마이크가 꺼졌어요. 시작 버튼으로 다시 연결할 수 있어요.'
+      micMessage = '마이크가 꺼졌어요. 불기 시작을 눌러 다시 연결하세요.'
       announce()
     }
   }
@@ -371,7 +385,7 @@ export function mountSculptMode(app) {
   }
 
   const listeners = [
-    [start, 'click', begin], [resetButton, 'click', reset],
+    [start, 'click', begin], [blowButton, 'click', toggleBlowing], [resetButton, 'click', reset],
     [canvas, 'pointerdown', onDown], [canvas, 'pointermove', onMove],
     [canvas, 'pointerup', onEnd], [canvas, 'pointercancel', onEnd], [canvas, 'lostpointercapture', onEnd],
     [window, 'deviceorientation', onOrientation], [window, 'devicemotion', onMotion],
