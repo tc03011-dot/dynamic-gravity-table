@@ -33,8 +33,19 @@ export function mountSculptMode(app) {
   header.append(title, back)
   const panel = document.createElement('section')
   panel.className = 'sculpt-panel'
-  panel.innerHTML = '<p role="status"></p><div><button type="button">시작 · 센서 허용</button><button type="button" disabled>불기 시작</button><button type="button" disabled>초기화</button></div>'
+  panel.innerHTML = `
+    <p role="status"></p>
+    <label class="sculpt-collision-mode" hidden>충돌 방식
+      <select>
+        <option value="shake">흔들기</option>
+        <option value="throw">손으로 던지기</option>
+      </select>
+    </label>
+    <div><button type="button">시작 · 센서 허용</button><button type="button" disabled>불기 시작</button><button type="button" disabled>초기화</button></div>
+  `
   const status = panel.querySelector('p')
+  const collisionControls = panel.querySelector('label')
+  const collisionMode = collisionControls.querySelector('select')
   const [start, blowButton, resetButton] = panel.querySelectorAll('button')
   app.append(header, panel)
   status.textContent = '시작을 눌러 기울기와 흔들기를 사용하세요.'
@@ -141,18 +152,22 @@ export function mountSculptMode(app) {
   const flickInput = createFlickInput()
   let headingToWall = false, baselineReady = false
   let orientation = null, reference = null, screenAngle = 0
-  let pointer = null, startX = 0, startY = 0
+  let pointer = null, startX = 0, startY = 0, throwDrag = null
   let state = 'idle', started = false, starting = false, disposed = false
   let orientationAllowed = false, motionAllowed = false
   let microphone = null, readBlow = null, micMessage = ''
   let frame, previousTime = 0
   function announce() {
+    const collisionHint = collisionMode.value === 'throw'
+      ? '컵을 끌었다 놓으면 날아갑니다. 빈 곳을 드래그하면 회전합니다.'
+      : '벽 쪽으로 휴대폰을 짧게 움직이세요. 드래그하면 회전합니다.'
     const hint = {
       idle: '시작을 눌러 기울기와 흔들기를 사용하세요.',
       ready: '화면을 누른 채 기울이세요. 센서 없이도 드래그할 수 있어요.',
       shaping: '축을 조절하는 중 · 손을 떼면 형태가 확정됩니다.',
-      fixed: `형태 확정 · 드래그로 회전${readBlow ? ' · 마이크에 숨을 불어보세요' : ''}. 부딪힐 벽 쪽으로 휴대폰을 짧게 움직여 보세요.`,
+      fixed: `형태 확정 · ${readBlow ? '마이크에 숨을 불어보세요. ' : ''}${collisionHint}`,
     }[state]
+    collisionControls.hidden = state !== 'fixed'
     blowButton.disabled = state !== 'fixed'
     blowButton.textContent = readBlow ? '불기 멈추기' : microphone ? '마이크 연결 취소' : '불기 시작'
     const message = [hint, micMessage].filter(Boolean).join(' ')
@@ -241,7 +256,7 @@ export function mountSculptMode(app) {
     screenAngle = angle
   }
   function onMotion(event) {
-    if (!motionAllowed || state !== 'fixed' || document.hidden) return
+    if (!motionAllowed || state !== 'fixed' || collisionMode.value !== 'shake' || document.hidden) return
     const linear = event.acceleration
     const sample = [linear?.x, linear?.y].every(Number.isFinite) ? linear : event.accelerationIncludingGravity
     if (![sample?.x, sample?.y].every(Number.isFinite)) return
@@ -259,13 +274,34 @@ export function mountSculptMode(app) {
     velocity[flick.axis] = flick.velocity
     headingToWall = true
   }
+  function grabCup(event) {
+    const rect = canvas.getBoundingClientRect()
+    const unit = 2 * camera.right / rect.width
+    const x = (event.clientX - rect.left - rect.width / 2) * unit - position.position.x
+    const y = (rect.top + rect.height / 2 - event.clientY) * unit - position.position.y
+    const padding = 10 * unit
+    if (x < relativeBounds.min.x - padding || x > relativeBounds.max.x + padding
+      || y < relativeBounds.min.y - padding || y > relativeBounds.max.y + padding) return
+    throwDrag = { unit, fromX: position.position.x, fromY: position.position.y }
+    velocity.set(0, 0, 0)
+    headingToWall = false
+  }
+  function changeCollisionMode() {
+    if (pointer !== null) onEnd({ pointerId: pointer, type: 'pointercancel' })
+    flickInput.reset()
+    baselineReady = false
+    announce()
+  }
   function onDown(event) {
     if (pointer !== null || !['ready', 'fixed'].includes(state) || event.button !== 0 || !event.isPrimary) return
     pointer = event.pointerId
     canvas.setPointerCapture(pointer)
     startX = event.clientX
     startY = event.clientY
-    if (state === 'fixed') return
+    if (state === 'fixed') {
+      if (collisionMode.value === 'throw') grabCup(event)
+      return
+    }
     reference = orientation?.clone() ?? null
     state = 'shaping'
     params.showCupAxis = true
@@ -274,6 +310,12 @@ export function mountSculptMode(app) {
   }
   function onMove(event) {
     if (pointer !== event.pointerId) return
+    if (throwDrag) {
+      position.position.x = throwDrag.fromX + (event.clientX - startX) * throwDrag.unit
+      position.position.y = throwDrag.fromY + (startY - event.clientY) * throwDrag.unit
+      stepScreenMotion(position.position, velocity, relativeBounds, camera.right, camera.top, 0, impact)
+      return
+    }
     if (state === 'fixed') {
       const dx = event.clientX - startX, dy = event.clientY - startY
       startX = event.clientX
@@ -294,6 +336,17 @@ export function mountSculptMode(app) {
     if (pointer !== event.pointerId) return
     if (event.type === 'pointerup') onMove(event)
     pointer = null
+    if (throwDrag) {
+      throwDrag = null
+      if (event.type !== 'pointerup') return
+      const dx = event.clientX - startX, dy = startY - event.clientY
+      const distance = Math.hypot(dx, dy)
+      if (distance < 8) return
+      const speed = MathUtils.lerp(0.28, 0.80, MathUtils.smoothstep(distance, 8, 150))
+      velocity.set(dx, dy, 0).setLength(speed)
+      headingToWall = true
+      return
+    }
     if (state === 'fixed') return
     reference = null
     params.showCupAxis = false
@@ -310,6 +363,7 @@ export function mountSculptMode(app) {
     micMessage = ''
     const captured = pointer
     pointer = null
+    throwDrag = null
     if (captured !== null && canvas.hasPointerCapture(captured)) canvas.releasePointerCapture(captured)
     reference = null
     inflation = 0
@@ -386,6 +440,7 @@ export function mountSculptMode(app) {
 
   const listeners = [
     [start, 'click', begin], [blowButton, 'click', toggleBlowing], [resetButton, 'click', reset],
+    [collisionMode, 'change', changeCollisionMode],
     [canvas, 'pointerdown', onDown], [canvas, 'pointermove', onMove],
     [canvas, 'pointerup', onEnd], [canvas, 'pointercancel', onEnd], [canvas, 'lostpointercapture', onEnd],
     [window, 'deviceorientation', onOrientation], [window, 'devicemotion', onMotion],

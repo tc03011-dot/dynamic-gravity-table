@@ -87,3 +87,22 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 }
 .sculpt-panel > div { display: flex; gap: 8px; justify-content: center; }
 .sculpt-panel button:disabled { opacity: 0.45; cursor: default; }
+.sculpt-collision-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #e3e9ef;
+  font-size: 13px;
+}
+.sculpt-collision-mode[hidden] { display: none; }
+.sculpt-collision-mode select {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #66798d;
+  border-radius: 7px;
+  background: #344353;
+  color: #e3e9ef;
+  font: inherit;
+}
