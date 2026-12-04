@@ -9,8 +9,6 @@ import { createDents, createVoiceInput, extendProfile, stepScreenMotion } from '
 
 const CUP_HEIGHT = 0.15
 const VIEW_TILT = 0.20
-const VIEW_COS = Math.cos(VIEW_TILT)
-const VIEW_SIN = Math.sin(VIEW_TILT)
 const SCREEN_NORMAL = new Vector3(0, 0, 1)
 
 async function requestSensor(Sensor) {
@@ -54,7 +52,7 @@ export function mountSculptMode(app) {
     return () => { header.remove(); panel.remove() }
   }
   const canvas = renderer.domElement
-  canvas.setAttribute('aria-label', '누른 채 휴대폰을 기울여 조형하는 화면')
+  canvas.setAttribute('aria-label', '누른 채 기울여 조형하고, 형태 확정 후 드래그해 회전하는 화면')
   app.prepend(canvas)
   const keyLight = new DirectionalLight(0xffffff, 3)
   keyLight.position.set(1, 2, 3)
@@ -80,23 +78,16 @@ export function mountSculptMode(app) {
     right.set(1, 0, 0).addScaledVector(localAxis, -localAxis.x).normalize()
     tangent.crossVectors(localAxis, right)
     axialHeight = Math.max(0.05, CUP_HEIGHT * localAxis.y + 0.03 * localAxis.x)
-    bounds.makeEmpty()
+    if (!deformed) return
     for (let i = 0; i < positions.length; i += 3) {
-      let x = positions[i], y = positions[i + 1], z = positions[i + 2]
+      const x = positions[i], y = positions[i + 1], z = positions[i + 2]
       const height = x * localAxis.x + y * localAxis.y + z * localAxis.z
-      if (deformed) {
-        const angle = Math.atan2(x * tangent.x + y * tangent.y + z * tangent.z,
-          x * right.x + y * right.y + z * right.z)
-        const dent = dents.sample(height / axialHeight, angle)
-        x = positions[i] = x + (height * localAxis.x - x) * dent
-        y = positions[i + 1] = y + (height * localAxis.y - y) * dent
-        z = positions[i + 2] = z + (height * localAxis.z - z) * dent
-      }
-      const screenY = y * VIEW_COS - z * VIEW_SIN
-      if (x < bounds.min.x) { bounds.min.x = x; contacts.x[0].set(x, y, z) }
-      if (x > bounds.max.x) { bounds.max.x = x; contacts.x[1].set(x, y, z) }
-      if (screenY < bounds.min.y) { bounds.min.y = screenY; contacts.y[0].set(x, y, z) }
-      if (screenY > bounds.max.y) { bounds.max.y = screenY; contacts.y[1].set(x, y, z) }
+      const angle = Math.atan2(x * tangent.x + y * tangent.y + z * tangent.z,
+        x * right.x + y * right.y + z * right.z)
+      const dent = dents.sample(height / axialHeight, angle)
+      positions[i] = x + (height * localAxis.x - x) * dent
+      positions[i + 1] = y + (height * localAxis.y - y) * dent
+      positions[i + 2] = z + (height * localAxis.z - z) * dent
     }
   }
   const params = {
@@ -105,19 +96,33 @@ export function mountSculptMode(app) {
   }
   const cup = createProfileCup(null, params, { floatingParent: display, deformPositions })
   cup.setRecording(voice)
-  let dirty = true
+  let dirty = true, viewChanged = false
+  const projected = new Vector3()
   function drawShape() {
-    if (!dirty) return
-    // Mesh generation is in cup space. Account for the viewing angle when
-    // reusing the existing world-to-local axis conversion.
-    gravity.direction.copy(axis).applyQuaternion(display.quaternion).negate()
-    cup.update(gravity)
+    if (dirty) {
+      gravity.direction.copy(axis).applyQuaternion(display.quaternion).negate()
+      cup.update(gravity)
+    }
+    if (!dirty && !viewChanged) return
+    // Use the rotated silhouette for boundary contacts, keeping each contact
+    // vertex in cup coordinates so an impact dents the correct surface.
+    bounds.makeEmpty()
+    const vertices = cup.mesh.geometry.attributes.position
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i)
+      projected.set(x, y, z).applyQuaternion(display.quaternion)
+      if (projected.x < bounds.min.x) { bounds.min.x = projected.x; contacts.x[0].set(x, y, z) }
+      if (projected.x > bounds.max.x) { bounds.max.x = projected.x; contacts.x[1].set(x, y, z) }
+      if (projected.y < bounds.min.y) { bounds.min.y = projected.y; contacts.y[0].set(x, y, z) }
+      if (projected.y > bounds.max.y) { bounds.max.y = projected.y; contacts.y[1].set(x, y, z) }
+    }
     const centerX = (bounds.min.x + bounds.max.x) / 2
     const centerY = (bounds.min.y + bounds.max.y) / 2
     display.position.set(-centerX, -centerY, 0)
     relativeBounds.min.set(bounds.min.x - centerX, bounds.min.y - centerY, 0)
     relativeBounds.max.set(bounds.max.x - centerX, bounds.max.y - centerY, 0)
     dirty = false
+    viewChanged = false
   }
 
   const velocity = new Vector3(), motion = new Vector3(), baseline = new Vector3()
@@ -133,7 +138,7 @@ export function mountSculptMode(app) {
       idle: '시작을 눌러 기울기, 흔들기, 마이크를 사용하세요.',
       ready: '화면을 누른 채 기울이세요. 센서 없이도 드래그할 수 있어요.',
       shaping: '축을 조절하는 중 · 손을 떼면 형태가 확정됩니다.',
-      fixed: `형태 확정 · ${readVoice ? '소리로 표면을 바꾸고 ' : ''}휴대폰을 흔들어 보세요.`,
+      fixed: `형태 확정 · 드래그해 컵을 돌려보세요. ${readVoice ? '소리와 흔들기로' : '흔들기로'} 표면을 바꿀 수 있어요.`,
     }[state]
     const message = [hint, micMessage].filter(Boolean).join(' ')
     if (status.textContent !== message) status.textContent = message
@@ -228,11 +233,12 @@ export function mountSculptMode(app) {
     lastMotion = performance.now()
   }
   function onDown(event) {
-    if (state !== 'ready' || event.button !== 0 || !event.isPrimary) return
+    if (pointer !== null || !['ready', 'fixed'].includes(state) || event.button !== 0 || !event.isPrimary) return
     pointer = event.pointerId
     canvas.setPointerCapture(pointer)
     startX = event.clientX
     startY = event.clientY
+    if (state === 'fixed') return
     reference = orientation?.clone() ?? null
     state = 'shaping'
     params.showCupAxis = true
@@ -240,7 +246,18 @@ export function mountSculptMode(app) {
     dirty = true
   }
   function onMove(event) {
-    if (pointer !== event.pointerId || reference) return
+    if (pointer !== event.pointerId) return
+    if (state === 'fixed') {
+      const dx = event.clientX - startX, dy = event.clientY - startY
+      startX = event.clientX
+      startY = event.clientY
+      if (!dx && !dy) return
+      display.rotation.x = MathUtils.clamp(display.rotation.x + dy * 0.009, -Math.PI / 2, Math.PI / 2)
+      display.rotation.y = MathUtils.euclideanModulo(display.rotation.y + dx * 0.009, Math.PI * 2)
+      viewChanged = true
+      return
+    }
+    if (reference) return
     const x = event.clientX - startX, y = startY - event.clientY
     const length = Math.hypot(x, y)
     applyTilt(length ? { x: x / length, y: y / length, tilt: Math.min(length / 130, 1) * Math.PI / 4 }
@@ -250,6 +267,7 @@ export function mountSculptMode(app) {
     if (pointer !== event.pointerId) return
     if (event.type === 'pointerup') onMove(event)
     pointer = null
+    if (state === 'fixed') return
     reference = null
     params.showCupAxis = false
     if (event.type === 'pointerup') state = 'fixed'
@@ -270,6 +288,7 @@ export function mountSculptMode(app) {
     dents.clear()
     deformed = false
     axis.set(0, 1, 0)
+    display.rotation.set(VIEW_TILT, 0, 0)
     position.position.set(0, 0, 0)
     velocity.set(0, 0, 0)
     lastMotion = 0
