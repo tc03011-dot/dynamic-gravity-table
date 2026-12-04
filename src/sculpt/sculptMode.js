@@ -5,7 +5,7 @@ import {
 import { orientationQuaternion, tiltInput } from '../controls/mobileGravity.js'
 import { openMicrophone } from '../controls/microphoneInput.js'
 import { createProfileCup } from '../objects/createProfileCup.js'
-import { createDents, createBlowInput, growInflation, scaleShake, stepScreenMotion } from './sculptShape.js'
+import { createDents, createBlowInput, growInflation, createFlickInput, stepScreenMotion } from './sculptShape.js'
 
 const CUP_HEIGHT = 0.15
 const VIEW_TILT = 0.20
@@ -138,7 +138,8 @@ export function mountSculptMode(app) {
   }
 
   const velocity = new Vector3(), motion = new Vector3(), baseline = new Vector3()
-  let lastMotion = 0, baselineReady = false
+  const flickInput = createFlickInput()
+  let headingToWall = false, baselineReady = false
   let orientation = null, reference = null, screenAngle = 0
   let pointer = null, startX = 0, startY = 0
   let state = 'idle', started = false, starting = false, disposed = false
@@ -150,7 +151,7 @@ export function mountSculptMode(app) {
       idle: '시작을 눌러 기울기, 흔들기, 마이크를 사용하세요.',
       ready: '화면을 누른 채 기울이세요. 센서 없이도 드래그할 수 있어요.',
       shaping: '축을 조절하는 중 · 손을 떼면 형태가 확정됩니다.',
-      fixed: `형태 확정 · 드래그해 컵을 돌려보세요. ${readBlow ? '마이크에 숨을 불어 몸통을 부풀려 보세요.' : '흔들기로 표면을 바꿀 수 있어요.'}`,
+      fixed: `형태 확정 · 드래그로 회전${readBlow ? ' · 숨을 불어 팽창' : ''}. 부딪힐 벽 쪽으로 휴대폰을 짧게 움직여 보세요.`,
     }[state]
     const message = [hint, micMessage].filter(Boolean).join(' ')
     if (status.textContent !== message) status.textContent = message
@@ -240,8 +241,11 @@ export function mountSculptMode(app) {
     }
     const angle = screen.orientation?.angle ?? window.orientation ?? 0
     motion.applyAxisAngle(SCREEN_NORMAL, -MathUtils.degToRad(angle))
-    scaleShake(motion)
-    lastMotion = performance.now()
+    const flick = flickInput.sample(motion.x, motion.y, performance.now())
+    if (!flick || headingToWall) return
+    velocity.set(0, 0, 0)
+    velocity[flick.axis] = flick.velocity
+    headingToWall = true
   }
   function onDown(event) {
     if (pointer !== null || !['ready', 'fixed'].includes(state) || event.button !== 0 || !event.isPrimary) return
@@ -302,7 +306,8 @@ export function mountSculptMode(app) {
     display.rotation.set(VIEW_TILT, 0, 0)
     position.position.set(0, 0, 0)
     velocity.set(0, 0, 0)
-    lastMotion = 0
+    flickInput.reset()
+    headingToWall = false
     baselineReady = false
     params.showCupAxis = false
     state = 'ready'
@@ -310,6 +315,8 @@ export function mountSculptMode(app) {
     announce()
   }
   function impact(dimension, side, speed) {
+    if (!headingToWall) return
+    headingToWall = false
     const point = contacts[dimension][side < 0 ? 0 : 1]
     const height = point.dot(cup.localAxis) / axialHeight
     const angle = Math.atan2(point.dot(tangent), point.dot(right))
@@ -334,7 +341,8 @@ export function mountSculptMode(app) {
   function visibility(event) {
     if (!document.hidden && event.type !== 'pagehide') return
     if (pointer !== null) onEnd({ pointerId: pointer, type: 'pointercancel' })
-    lastMotion = 0
+    flickInput.reset()
+    headingToWall = false
     baselineReady = false
     velocity.set(0, 0, 0)
     if (microphone) {
@@ -354,8 +362,7 @@ export function mountSculptMode(app) {
         dirty = true
       }
       drawShape()
-      if (now - lastMotion < 105 && lastMotion) velocity.addScaledVector(motion, dt)
-      velocity.multiplyScalar(Math.exp(-1.65 * dt)).clampLength(0, 0.80)
+      if (!headingToWall) velocity.multiplyScalar(Math.exp(-1.65 * dt))
       stepScreenMotion(position.position, velocity, relativeBounds, camera.right, camera.top, dt, impact)
     }
     drawShape()

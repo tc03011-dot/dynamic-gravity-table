@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
-import { createDents, createBlowInput, growInflation, scaleShake, stepScreenMotion } from '../src/sculpt/sculptShape.js'
+import { createDents, createBlowInput, growInflation, createFlickInput, stepScreenMotion } from '../src/sculpt/sculptShape.js'
 
 let amplitude = 0
 const analyser = {
@@ -39,16 +39,20 @@ assert(Math.abs(dents.sample(0.5, 0) - 0.43) < 1e-6)
 dents.clear()
 assert.equal(dents.sample(0.5, 0), 0)
 
-assert.equal(scaleShake(new Vector3(0.10, 0, 0)).length(), 0, 'small sensor noise stays below the gate')
-assert(scaleShake(new Vector3(0.30, 0, 0)).x < -0.10, 'a weak shake moves in the opposite direction')
-assert(scaleShake(new Vector3(0.60, 0, 0)).length() > 0.35, 'gentle inputs get amplified')
-assert.equal(scaleShake(new Vector3(30, 0, 0)).length(), 22 * 0.19, 'maximum acceleration stays the same')
-let previousShake = 0
-for (let i = 0; i <= 220; i++) {
-  const response = scaleShake(new Vector3(i / 10, 0, 0)).length()
-  assert(response >= previousShake, 'stronger shakes still move the cup faster')
-  previousShake = response
-}
+const flick = createFlickInput()
+assert.equal(flick.sample(0.10, 0, 0), null)
+assert.deepEqual(flick.sample(0.30, 0.1, 16), { axis: 'x', velocity: 0.30 })
+assert.equal(flick.sample(-4, 0, 34), null, 'the return motion does not change the direction')
+assert.equal(flick.sample(0, 0, 50), null)
+assert.equal(flick.sample(0, 0, 200), null)
+const upward = flick.sample(0.4, 1, 216)
+assert.equal(upward.axis, 'y')
+assert(upward.velocity > 0.30)
+assert.equal(flick.sample(0, -3, 230), null)
+flick.reset()
+const downward = flick.sample(0.3, -30, 245)
+assert.equal(downward.axis, 'y')
+assert(downward.velocity < -0.79 && downward.velocity >= -0.80)
 
 for (const dimension of ['x', 'y']) {
   for (const side of [-1, 1]) {

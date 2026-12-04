@@ -61,12 +61,30 @@ export function createDents() {
   return { impact, sample, clear: () => values.fill(0) }
 }
 
-export function scaleShake(motion) {
-  const strength = Math.min(motion.length(), 22)
-  const gate = MathUtils.smoothstep(strength, 0.15, 0.45)
-  // Boost small inputs, tapering the added acceleration toward the old maximum.
-  const boost = 1.05 * (1 - Math.exp(-strength / 1.4)) * (1 - strength / 22)
-  return motion.setLength(-gate * (0.19 * strength + boost))
+export function createFlickInput() {
+  let armed = true, quietSince = null, previousSample = null
+  function reset() {
+    armed = true
+    quietSince = null
+    previousSample = null
+  }
+  function sample(x, y, now) {
+    if (previousSample !== null && now - previousSample > 220) reset()
+    previousSample = now
+    const strength = Math.max(Math.abs(x), Math.abs(y))
+    if (strength < 0.20) {
+      quietSince ??= now
+      if (now - quietSince >= 140) armed = true
+      return null
+    }
+    quietSince = null
+    if (!armed || strength < 0.30) return null
+    armed = false
+    const axis = Math.abs(x) >= Math.abs(y) ? 'x' : 'y'
+    const speed = 0.30 + 0.50 * (1 - Math.exp(-(strength - 0.30) / 3.5))
+    return { axis, velocity: Math.sign(axis === 'x' ? x : y) * speed }
+  }
+  return { sample, reset }
 }
 
 export function stepScreenMotion(position, velocity, bounds, halfWidth, halfHeight, dt, onImpact) {
