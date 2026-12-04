@@ -3,10 +3,11 @@ import { Box3, Vector3 } from 'three'
 import { createDents, createVoiceInput, extendProfile, scaleShake, stepScreenMotion } from '../src/sculpt/sculptShape.js'
 
 let frequency = 0
+let amplitude = 0.12, peak = -19
 const analyser = {
   fftSize: 2048,
   frequencyBinCount: 1024,
-  getFloatTimeDomainData: (signal) => signal.fill(frequency ? 0.12 : 0),
+  getFloatTimeDomainData: (signal) => signal.fill(frequency ? amplitude : 0),
   getFloatFrequencyData(spectrum) {
     spectrum.fill(-Infinity)
     spectrum[Math.round(frequency * this.fftSize / 48000)] = -19
@@ -28,6 +29,14 @@ for (const [band, hz] of [150, 750, 2600].entries()) {
   assert.equal(extendProfile(offsets, read(), 0.03), false)
   assert.deepEqual([...offsets], previous, 'silence preserves the modified profile')
 }
+
+frequency = 750
+peak = -49
+amplitude = 0.006
+const quiet = read()
+assert(quiet[1] > 0.08 && quiet[0] === 0 && quiet[2] === 0, 'quiet voice still changes its corresponding band')
+amplitude = 0.003
+assert.deepEqual([...read()], [0, 0, 0], 'very low input remains below the gate')
 
 const dents = createDents()
 assert.equal(dents.impact(0.5, 0, 0.01), false, 'slow contact does not dent')

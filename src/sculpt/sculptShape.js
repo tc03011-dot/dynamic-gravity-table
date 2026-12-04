@@ -19,12 +19,13 @@ export function createVoiceInput(analyser, sampleRate) {
     analyser.getFloatTimeDomainData(waveform)
     let power = 0
     for (const value of waveform) power += value * value
-    if (Math.sqrt(power / waveform.length) < 0.008) return levels
+    const gate = MathUtils.smoothstep(Math.sqrt(power / waveform.length), 0.004, 0.009)
+    if (gate === 0) return levels
     analyser.getFloatFrequencyData(spectrum)
     bins.forEach(([start, end], band) => {
       let peak = -Infinity
       for (let i = start; i < end; i++) peak = Math.max(peak, spectrum[i])
-      levels[band] = MathUtils.smoothstep(peak, -57, -19)
+      levels[band] = gate * MathUtils.smoothstep(peak, -65, -24)
     })
     return levels
   }
@@ -40,7 +41,7 @@ export function extendProfile(offsets, levels, dt) {
       strength += levels[band] * (1 - MathUtils.smoothstep(distance, 0.08, 0.29))
     }
     if (strength <= 0 || offsets[i] >= MAX_BREATH_EXPANSION * 0.99999) continue
-    offsets[i] += (MAX_BREATH_EXPANSION - offsets[i]) * (1 - Math.exp(-1.8 * strength * dt))
+    offsets[i] += (MAX_BREATH_EXPANSION - offsets[i]) * (1 - Math.exp(-3.1 * strength * dt))
     changed = true
   }
   return changed
