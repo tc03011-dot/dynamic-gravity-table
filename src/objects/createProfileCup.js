@@ -116,7 +116,7 @@ export function createProfileCup(table, params, { variant = 'smooth', storedProf
     const sweep = MathUtils.degToRad(params.cupSweep)
     if (thicknessChanged || recordingChanged || previousAxis.distanceToSquared(localAxis) > 1e-12 || previousSweep !== sweep) {
       writeRevolvedPositions(profile, localAxis, sweep, segments, positions)
-      deformPositions?.(positions, localAxis)
+      deformPositions?.(positions, localAxis, profile)
       geometry.attributes.position.needsUpdate = true
       geometry.computeVertexNormals()
       // Each ring duplicates the endpoint on the axis; a full sweep also duplicates

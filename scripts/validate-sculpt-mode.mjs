@@ -1,42 +1,29 @@
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
-import { createDents, createVoiceInput, extendProfile, scaleShake, stepScreenMotion } from '../src/sculpt/sculptShape.js'
+import { createDents, createBlowInput, growInflation, scaleShake, stepScreenMotion } from '../src/sculpt/sculptShape.js'
 
-let frequency = 0
-let amplitude = 0.12, peak = -19
+let amplitude = 0
 const analyser = {
   fftSize: 2048,
-  frequencyBinCount: 1024,
-  getFloatTimeDomainData: (signal) => signal.fill(frequency ? amplitude : 0),
-  getFloatFrequencyData(spectrum) {
-    spectrum.fill(-Infinity)
-    spectrum[Math.round(frequency * this.fftSize / 48000)] = -19
+  getFloatTimeDomainData(signal) {
+    for (let i = 0; i < signal.length; i++) signal[i] = i % 2 ? amplitude : -amplitude
   },
 }
-const read = createVoiceInput(analyser, 48000)
-for (const [band, hz] of [150, 750, 2600].entries()) {
-  frequency = hz
-  const offsets = new Float32Array(65)
-  const expected = [0, 0, 0]
-  expected[band] = 1
-  assert.deepEqual([...read()], expected)
-  assert(extendProfile(offsets, read(), 0.03))
-  for (const [index, height] of [5, 32, 59].entries()) {
-    assert.equal(offsets[height] > 0, index === band, 'only the corresponding region changes')
-  }
-  frequency = 0
-  const previous = [...offsets]
-  assert.equal(extendProfile(offsets, read(), 0.03), false)
-  assert.deepEqual([...offsets], previous, 'silence preserves the modified profile')
-}
-
-frequency = 750
-peak = -49
-amplitude = 0.006
-const quiet = read()
-assert(quiet[1] > 0.08 && quiet[0] === 0 && quiet[2] === 0, 'quiet voice still changes its corresponding band')
+const readBlow = createBlowInput(analyser)
+assert.equal(readBlow(), 0)
 amplitude = 0.003
-assert.deepEqual([...read()], [0, 0, 0], 'very low input remains below the gate')
+assert.equal(readBlow(), 0, 'very low input remains below the gate')
+amplitude = 0.025
+const gentlePressure = readBlow()
+amplitude = 0.08
+const strongPressure = readBlow()
+assert(gentlePressure > 0 && strongPressure > gentlePressure, 'harder blowing builds more pressure')
+let radius = 0
+for (let frame = 0; frame < 600; frame++) radius = growInflation(radius, strongPressure, 1 / 60)
+assert(radius > 0.15, 'keeps growing past the former 0.015 m limit')
+assert(growInflation(radius, strongPressure, 1 / 60) > radius)
+amplitude = 0
+assert.equal(growInflation(radius, readBlow(), 1 / 60), radius, 'silence keeps the inflated shape')
 
 const dents = createDents()
 assert.equal(dents.impact(0.5, 0, 0.01), false, 'slow contact does not dent')
@@ -77,4 +64,4 @@ for (const dimension of ['x', 'y']) {
     assert(Math.abs(Math.abs(position[dimension] + edge) - (dimension === 'x' ? 0.15 : 0.16)) < 1e-9)
   }
 }
-console.log('PASS: local frequency bands, silent persistence, four screen collisions, directional dents, accumulation and cap')
+console.log('PASS: continuous blowing, silent persistence, four screen collisions, directional dents, accumulation and cap')

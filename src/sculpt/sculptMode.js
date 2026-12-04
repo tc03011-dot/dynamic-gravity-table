@@ -5,7 +5,7 @@ import {
 import { orientationQuaternion, tiltInput } from '../controls/mobileGravity.js'
 import { openMicrophone } from '../controls/microphoneInput.js'
 import { createProfileCup } from '../objects/createProfileCup.js'
-import { createDents, createVoiceInput, extendProfile, scaleShake, stepScreenMotion } from './sculptShape.js'
+import { createDents, createBlowInput, growInflation, scaleShake, stepScreenMotion } from './sculptShape.js'
 
 const CUP_HEIGHT = 0.15
 const VIEW_TILT = 0.20
@@ -63,7 +63,7 @@ export function mountSculptMode(app) {
   position.add(display)
   scene.add(position)
 
-  const voice = { offsets: new Float32Array(65), version: 0 }
+  let inflation = 0
   const dents = createDents()
   const right = new Vector3(), tangent = new Vector3()
   const bounds = new Box3(), relativeBounds = new Box3()
@@ -74,20 +74,30 @@ export function mountSculptMode(app) {
   const axis = new Vector3(0, 1, 0)
   const gravity = { direction: new Vector3(0, -1, 0), vector: new Vector3(0, -1, 0) }
   let axialHeight = CUP_HEIGHT, deformed = false
-  function deformPositions(positions, localAxis) {
+  function deformPositions(positions, localAxis, profile) {
     right.set(1, 0, 0).addScaledVector(localAxis, -localAxis.x).normalize()
     tangent.crossVectors(localAxis, right)
     axialHeight = Math.max(0.05, CUP_HEIGHT * localAxis.y + 0.03 * localAxis.x)
-    if (!deformed) return
+    if (!deformed && !inflation) return
     for (let i = 0; i < positions.length; i += 3) {
       const x = positions[i], y = positions[i + 1], z = positions[i + 2]
       const height = x * localAxis.x + y * localAxis.y + z * localAxis.z
+      const radialX = x - height * localAxis.x
+      const radialY = y - height * localAxis.y
+      const radialZ = z - height * localAxis.z
+      const radius = Math.hypot(radialX, radialY, radialZ)
+      if (radius < 1e-8) continue
+      const profileHeight = profile[(i / 3) % profile.length].y / CUP_HEIGHT
+      // The body expands most. Both the floor and the open lip stay anchored.
+      const body = MathUtils.smoothstep(profileHeight, 0.03, 0.43)
+        * (1 - MathUtils.smoothstep(profileHeight, 0.58, 1))
       const angle = Math.atan2(x * tangent.x + y * tangent.y + z * tangent.z,
         x * right.x + y * right.y + z * right.z)
-      const dent = dents.sample(height / axialHeight, angle)
-      positions[i] = x + (height * localAxis.x - x) * dent
-      positions[i + 1] = y + (height * localAxis.y - y) * dent
-      positions[i + 2] = z + (height * localAxis.z - z) * dent
+      const dent = deformed ? dents.sample(height / axialHeight, angle) : 0
+      const scale = (1 + inflation * body / radius) * (1 - dent)
+      positions[i] = height * localAxis.x + radialX * scale
+      positions[i + 1] = height * localAxis.y + radialY * scale
+      positions[i + 2] = height * localAxis.z + radialZ * scale
     }
   }
   const params = {
@@ -95,7 +105,6 @@ export function mountSculptMode(app) {
     showCupAxis: false, showCupProfile: false, cupWireframe: false,
   }
   const cup = createProfileCup(null, params, { floatingParent: display, deformPositions })
-  cup.setRecording(voice)
   let dirty = true, viewChanged = false
   const projected = new Vector3()
   function drawShape() {
@@ -107,10 +116,13 @@ export function mountSculptMode(app) {
     // Use the rotated silhouette for boundary contacts, keeping each contact
     // vertex in cup coordinates so an impact dents the correct surface.
     bounds.makeEmpty()
-    const vertices = cup.mesh.geometry.attributes.position
+    const { attributes, boundingSphere } = cup.mesh.geometry
+    const vertices = attributes.position
+    const displayScale = Math.min(1, 0.112 / boundingSphere.radius)
+    display.scale.setScalar(displayScale)
     for (let i = 0; i < vertices.count; i++) {
       const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i)
-      projected.set(x, y, z).applyQuaternion(display.quaternion)
+      projected.set(x, y, z).applyQuaternion(display.quaternion).multiplyScalar(displayScale)
       if (projected.x < bounds.min.x) { bounds.min.x = projected.x; contacts.x[0].set(x, y, z) }
       if (projected.x > bounds.max.x) { bounds.max.x = projected.x; contacts.x[1].set(x, y, z) }
       if (projected.y < bounds.min.y) { bounds.min.y = projected.y; contacts.y[0].set(x, y, z) }
@@ -131,14 +143,14 @@ export function mountSculptMode(app) {
   let pointer = null, startX = 0, startY = 0
   let state = 'idle', started = false, starting = false, disposed = false
   let orientationAllowed = false, motionAllowed = false
-  let microphone = null, readVoice = null, micMessage = ''
+  let microphone = null, readBlow = null, micMessage = ''
   let frame, previousTime = 0
   function announce() {
     const hint = {
       idle: '시작을 눌러 기울기, 흔들기, 마이크를 사용하세요.',
       ready: '화면을 누른 채 기울이세요. 센서 없이도 드래그할 수 있어요.',
       shaping: '축을 조절하는 중 · 손을 떼면 형태가 확정됩니다.',
-      fixed: `형태 확정 · 드래그해 컵을 돌려보세요. ${readVoice ? '소리와 흔들기로' : '흔들기로'} 표면을 바꿀 수 있어요.`,
+      fixed: `형태 확정 · 드래그해 컵을 돌려보세요. ${readBlow ? '마이크에 숨을 불어 몸통을 부풀려 보세요.' : '흔들기로 표면을 바꿀 수 있어요.'}`,
     }[state]
     const message = [hint, micMessage].filter(Boolean).join(' ')
     if (status.textContent !== message) status.textContent = message
@@ -146,7 +158,7 @@ export function mountSculptMode(app) {
   function closeMicrophone() {
     const capture = microphone
     microphone = null
-    readVoice = null
+    readBlow = null
     capture?.close()
   }
   async function startMicrophone() {
@@ -163,7 +175,7 @@ export function mountSculptMode(app) {
       announce()
       const input = await capture.ready
       if (!input || microphone !== capture) return
-      readVoice = createVoiceInput(input.analyser, input.sampleRate)
+      readBlow = createBlowInput(input.analyser)
       micMessage = ''
       for (const track of input.stream.getAudioTracks()) {
         track.addEventListener('ended', () => {
@@ -282,8 +294,8 @@ export function mountSculptMode(app) {
     pointer = null
     if (captured !== null && canvas.hasPointerCapture(captured)) canvas.releasePointerCapture(captured)
     reference = null
-    voice.offsets.fill(0)
-    voice.version++
+    inflation = 0
+    cup.restoreForModeling()
     dents.clear()
     deformed = false
     axis.set(0, 1, 0)
@@ -303,7 +315,7 @@ export function mountSculptMode(app) {
     const angle = Math.atan2(point.dot(tangent), point.dot(right))
     if (dents.impact(height, angle, speed)) {
       deformed = true
-      voice.version++
+      cup.restoreForModeling()
       dirty = true
     }
   }
@@ -335,8 +347,10 @@ export function mountSculptMode(app) {
     const dt = Math.min((now - (previousTime || now)) / 1000, 0.034)
     previousTime = now
     if (state === 'fixed' && !document.hidden) {
-      if (readVoice && extendProfile(voice.offsets, readVoice(), dt)) {
-        voice.version++
+      const grown = readBlow ? growInflation(inflation, readBlow(), dt) : inflation
+      if (grown > inflation) {
+        inflation = grown
+        cup.restoreForModeling()
         dirty = true
       }
       drawShape()

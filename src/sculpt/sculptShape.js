@@ -1,50 +1,25 @@
 import { MathUtils } from 'three'
-import { MAX_BREATH_EXPANSION } from '../controls/breathSession.js'
 
-const BANDS = [[65, 350], [350, 1500], [1500, 6000]]
-const CENTERS = [0.08, 0.5, 0.92]
 const MAX_DENT = 0.43
 
-export function createVoiceInput(analyser, sampleRate) {
-  analyser.smoothingTimeConstant = 0
+export function createBlowInput(analyser) {
   const waveform = new Float32Array(analyser.fftSize)
-  const spectrum = new Float32Array(analyser.frequencyBinCount)
-  const bins = BANDS.map(([low, high]) => [
-    Math.ceil(low * analyser.fftSize / sampleRate),
-    Math.min(spectrum.length, Math.ceil(high * analyser.fftSize / sampleRate)),
-  ])
-  const levels = new Float32Array(BANDS.length)
   return () => {
-    levels.fill(0)
     analyser.getFloatTimeDomainData(waveform)
-    let power = 0
-    for (const value of waveform) power += value * value
-    const gate = MathUtils.smoothstep(Math.sqrt(power / waveform.length), 0.004, 0.009)
-    if (gate === 0) return levels
-    analyser.getFloatFrequencyData(spectrum)
-    bins.forEach(([start, end], band) => {
-      let peak = -Infinity
-      for (let i = start; i < end; i++) peak = Math.max(peak, spectrum[i])
-      levels[band] = gate * MathUtils.smoothstep(peak, -65, -24)
-    })
-    return levels
+    let sum = 0, squared = 0
+    for (const value of waveform) {
+      sum += value
+      squared += value * value
+    }
+    const mean = sum / waveform.length
+    const pressure = Math.sqrt(Math.max(0, squared / waveform.length - mean * mean))
+    return MathUtils.smoothstep(pressure, 0.006, 0.065)
   }
 }
 
-export function extendProfile(offsets, levels, dt) {
-  let changed = false
-  for (let i = 0; i < offsets.length; i++) {
-    const height = i / (offsets.length - 1)
-    let strength = 0
-    for (let band = 0; band < CENTERS.length; band++) {
-      const distance = Math.abs(height - CENTERS[band])
-      strength += levels[band] * (1 - MathUtils.smoothstep(distance, 0.08, 0.29))
-    }
-    if (strength <= 0 || offsets[i] >= MAX_BREATH_EXPANSION * 0.99999) continue
-    offsets[i] += (MAX_BREATH_EXPANSION - offsets[i]) * (1 - Math.exp(-3.1 * strength * dt))
-    changed = true
-  }
-  return changed
+export function growInflation(radius, pressure, dt) {
+  // A wider body takes more air to expand by the same amount.
+  return radius + 0.085 * pressure * dt / Math.sqrt(1 + radius / 0.045)
 }
 
 export function createDents() {
